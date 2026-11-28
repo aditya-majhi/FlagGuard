@@ -1,0 +1,6 @@
+{
+  "name": "flagguard-demo-app",
+  "private": true,
+  "type": "module",
+  "scripts": { "start": "node index.mjs" }
+}

@@ -1,0 +1,95 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+enum AnalysisMode {
+  PR
+  DEVELOPER
+}
+
+enum ProposalStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+  EXECUTING
+  EXECUTED
+  FAILED
+  STALE
+}
+
+model AnalysisRun {
+  id          String       @id @default(cuid())
+  mode        AnalysisMode
+  repository  String?
+  commitSha   String?
+  instruction String?
+  status      String       @default("completed")
+  createdAt   DateTime     @default(now())
+  findings    RiskFinding[]
+  proposals   ChangeProposal[]
+
+  @@index([createdAt])
+}
+
+model RiskFinding {
+  id          String      @id @default(cuid())
+  analysisRunId String
+  analysisRun AnalysisRun @relation(fields: [analysisRunId], references: [id], onDelete: Cascade)
+  severity    String
+  title       String
+  evidence    String
+  filePath    String?
+  lineStart   Int?
+  lineEnd     Int?
+  createdAt   DateTime    @default(now())
+}
+
+model ChangeProposal {
+  id             String         @id @default(cuid())
+  analysisRunId  String
+  analysisRun    AnalysisRun    @relation(fields: [analysisRunId], references: [id], onDelete: Cascade)
+  hash           String
+  flagName       String
+  description    String
+  targetProject  String?
+  targetEnvironment String?
+  initialEnabled Boolean        @default(false)
+  status         ProposalStatus @default(PENDING_APPROVAL)
+  operationsJson String
+  diff           String?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  approval       Approval?
+  executions     ExecutionLog[]
+
+  @@index([status, createdAt])
+  @@unique([hash])
+}
+
+model Approval {
+  id         String         @id @default(cuid())
+  proposalId String         @unique
+  proposal   ChangeProposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  decision   String
+  reason     String?
+  decidedAt  DateTime       @default(now())
+}
+
+model ExecutionLog {
+  id         String         @id @default(cuid())
+  proposalId String
+  proposal   ChangeProposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  status     String
+  operation  String
+  resultJson String?
+  error      String?
+  createdAt  DateTime       @default(now())
+
+  @@index([proposalId, createdAt])
+}
