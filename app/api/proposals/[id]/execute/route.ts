@@ -2,13 +2,15 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { createDisabledFeature } from "@/lib/flagsmith";
 import { flagOperationSchema } from "@/lib/proposals";
+import { createHash } from "node:crypto";
+import { getPullRequestHeadSha } from "@/lib/github";
 
 export async function POST(
   _request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
   const { id } = await context.params;
-  const proposal = await db.changeProposal.findUnique({ where: { id } });
+  const proposal = await db.changeProposal.findUnique({ where: { id }, include: { analysisRun: true, approval: true } });
   if (!proposal)
     return NextResponse.json({ error: "Proposal not found." }, { status: 404 });
   if (proposal.status !== "APPROVED")
@@ -30,6 +32,18 @@ export async function POST(
   const operation = flagOperationSchema.parse(
     JSON.parse(proposal.operationsJson)
   );
+  const expectedHash = proposal.analysisRun.mode === "PR"
+    ? createHash("sha256").update(JSON.stringify({ url: proposal.analysisRun.instruction, sha: proposal.analysisRun.commitSha, operation })).digest("hex")
+    : createHash("sha256").update(JSON.stringify({ mode: "DEVELOPER", instruction: proposal.analysisRun.instruction, operation })).digest("hex");
+  if (expectedHash !== proposal.hash)
+    return NextResponse.json({ error: "Proposal integrity check failed. Re-analyze before execution." }, { status: 409 });
+  if (proposal.analysisRun.mode === "PR" && proposal.analysisRun.instruction && proposal.analysisRun.commitSha) {
+    const currentSha = await getPullRequestHeadSha(proposal.analysisRun.instruction);
+    if (currentSha !== proposal.analysisRun.commitSha) {
+      await db.changeProposal.update({ where: { id }, data: { status: "STALE" } });
+      return NextResponse.json({ error: "The pull request changed after analysis. Re-analyze before execution.", expectedSha: proposal.analysisRun.commitSha, currentSha }, { status: 409 });
+    }
+  }
   await db.changeProposal.update({
     where: { id },
     data: { status: "EXECUTING" },

@@ -5,6 +5,8 @@ export const developerRequestSchema = z.object({
   instruction: z.string().trim().min(8).max(4000),
   projectId: z.string().trim().min(1).max(120).optional(),
   environmentKey: z.string().trim().min(1).max(240).optional(),
+  projectName: z.string().trim().min(1).max(200).optional(),
+  environmentName: z.string().trim().min(1).max(200).optional(),
 });
 
 export const flagOperationSchema = z.object({

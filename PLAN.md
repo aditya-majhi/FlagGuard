@@ -2,6 +2,18 @@
 
 ## Current phase: Phase 5 — polish and verification
 
+## FlagGuard v2 addendum — P0 onboarding and dynamic workspace
+
+- [x] Add server-side Flagsmith organisation/project/environment discovery
+- [x] Remove manual project-ID entry from Developer Request and PR Review UI
+- [x] Resolve selected project/environment names to internal IDs on the server
+- [x] Persist PR repository-to-Flagsmith project/environment mappings
+- [x] Reuse saved repository mappings during future PR analysis
+- [x] Add database-backed overview aggregation endpoint and metrics
+- [x] Add real LLM structured risk analysis with bounded, read-only evidence input
+- [x] Add stale PR head SHA revalidation before execution
+- [ ] Complete live self-hosted Flagsmith end-to-end verification
+
 - [x] Inspect workspace and runtime
 - [x] Verify official Flagsmith integration approach
 - [x] Create Next.js/TypeScript application shell
@@ -62,7 +74,7 @@
 
 ## Remaining phases
 
-Phase 5 is now in verification. The only remaining work is a live end-to-end run against self-hosted Flagsmith, plus the optional draft GitHub PR operation if you want that write integration.
+Phase 5 is now in verification. The remaining work is a live end-to-end run against self-hosted Flagsmith and the optional draft GitHub PR operation. Docker is not installed in this workspace, so live verification could not be performed here.
 
 ## External setup needed
 

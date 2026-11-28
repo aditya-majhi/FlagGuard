@@ -4,6 +4,7 @@ import {
   buildDeveloperProposal,
   developerRequestSchema,
 } from "@/lib/proposals";
+import { resolveFlagsmithTarget } from "@/lib/flagsmith-workspace";
 
 export async function GET() {
   const proposals = await db.changeProposal.findMany({
@@ -25,7 +26,14 @@ export async function POST(request: Request) {
       { error: "Enter a request of at least 8 characters." },
       { status: 400 }
     );
-  if (!(parsed.data.projectId ?? process.env.FLAGSMITH_PROJECT_ID))
+  let projectId = parsed.data.projectId ?? process.env.FLAGSMITH_PROJECT_ID;
+  let environmentKey = parsed.data.environmentKey ?? process.env.FLAGSMITH_ENVIRONMENT_KEY;
+  if (parsed.data.projectName) {
+    const target = await resolveFlagsmithTarget(parsed.data.projectName, parsed.data.environmentName);
+    projectId = target.projectId;
+    environmentKey = target.environmentKey;
+  }
+  if (!projectId)
     return NextResponse.json(
       {
         error:
@@ -33,7 +41,7 @@ export async function POST(request: Request) {
       },
       { status: 400 }
     );
-  const proposal = buildDeveloperProposal(parsed.data);
+  const proposal = buildDeveloperProposal({ ...parsed.data, projectId, environmentKey });
   if (!proposal.operation.projectId)
     return NextResponse.json(
       {

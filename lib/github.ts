@@ -105,3 +105,9 @@ export async function getPullRequestForAnalysis(value: string) {
     files: changedFiles,
   };
 }
+
+export async function getPullRequestHeadSha(value: string) {
+  const ref = parsePullRequestUrl(value);
+  const { data } = await githubClient().rest.pulls.get({ owner: ref.owner, repo: ref.repo, pull_number: ref.number });
+  return data.head.sha;
+}

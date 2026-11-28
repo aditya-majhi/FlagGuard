@@ -169,6 +169,7 @@ h1 {
   gap: 12px;
   margin-bottom: 29px;
 }
+.stats > .stat:nth-child(3) { display: none; }
 .stat,
 .card {
   border: 1px solid var(--line);
@@ -455,6 +456,7 @@ h1 {
 .request-form input:focus {
   border-color: var(--lime);
 }
+.request-form select { width: 100%; color: var(--text); background: #0d1015; border: 1px solid var(--line); border-radius: 7px; outline: 0; padding: 12px; font-size: 12px; }
 .field-row {
   display: grid;
   grid-template-columns: 1fr 1fr;

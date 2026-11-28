@@ -5,11 +5,15 @@ import { getPullRequestForAnalysis, pullRequestUrlSchema } from "@/lib/github";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { generateSafeTypeScriptPatches } from "@/lib/patches";
+import { resolveFlagsmithTarget } from "@/lib/flagsmith-workspace";
+import { reviewPullRequestWithAI } from "@/lib/ai-review";
 
 const inputSchema = z.object({
   url: pullRequestUrlSchema,
   projectId: z.string().trim().min(1).max(120).optional(),
   environmentKey: z.string().trim().min(1).max(240).optional(),
+  projectName: z.string().trim().min(1).max(200).optional(),
+  environmentName: z.string().trim().min(1).max(200).optional(),
 });
 
 export async function POST(request: Request) {
@@ -22,7 +26,19 @@ export async function POST(request: Request) {
   try {
     const result = await getPullRequestForAnalysis(parsed.data.url);
     const analysis = analyzePullRequest(result.files);
-    const projectId = parsed.data.projectId ?? process.env.FLAGSMITH_PROJECT_ID;
+    const ai = await reviewPullRequestWithAI({ title: result.pull.title, body: result.pull.body, files: result.files, deterministicSummary: JSON.stringify(analysis) });
+    const aiFindings = ai.review?.findings.map(finding => ({ severity: finding.severity, title: `${finding.category}: ${finding.title}`, evidence: `${finding.explanation} Evidence: ${finding.evidence} Uncertainty: ${finding.uncertainty} Mitigation: ${finding.mitigation}`, filePath: finding.filePath, lineStart: finding.lineStart ?? undefined, lineEnd: finding.lineEnd ?? undefined })) ?? [];
+    const findings = [...analysis.findings, ...aiFindings];
+    const repository = `${result.ref.owner}/${result.ref.repo}`;
+    const mapping = await db.repositoryMapping.findUnique({ where: { repository } });
+    let projectId = parsed.data.projectId ?? process.env.FLAGSMITH_PROJECT_ID ?? mapping?.flagsmithProjectId;
+    let environmentKey = parsed.data.environmentKey ?? process.env.FLAGSMITH_ENVIRONMENT_KEY ?? mapping?.environmentKey;
+    if (parsed.data.projectName) {
+      const target = await resolveFlagsmithTarget(parsed.data.projectName, parsed.data.environmentName);
+      projectId = target.projectId;
+      environmentKey = target.environmentKey;
+      await db.repositoryMapping.upsert({ where: { repository }, update: { flagsmithProjectId: target.projectId, flagsmithProjectName: target.projectName, environmentKey: target.environmentKey, environmentName: target.environmentName }, create: { repository, flagsmithProjectId: target.projectId, flagsmithProjectName: target.projectName, environmentKey: target.environmentKey, environmentName: target.environmentName } });
+    }
     if (!projectId)
       return NextResponse.json(
         {
@@ -30,7 +46,7 @@ export async function POST(request: Request) {
             "PR inspected, but a Flagsmith project ID is required to create a proposal.",
           pull: result.pull,
           files: result.files,
-          analysis,
+          analysis: { ...analysis, aiConfigured: ai.configured, aiModel: ai.model, aiSummary: ai.review?.summary },
         },
         { status: 400 }
       );
@@ -42,8 +58,7 @@ export async function POST(request: Request) {
     const operation = {
       type: "create_feature",
       projectId,
-      environmentKey:
-        parsed.data.environmentKey ?? process.env.FLAGSMITH_ENVIRONMENT_KEY,
+      environmentKey,
       name: analysis.suggestedName,
       description,
       defaultEnabled: false,
@@ -75,11 +90,11 @@ export async function POST(request: Request) {
     const created = await db.analysisRun.create({
       data: {
         mode: "PR",
-        repository: `${result.ref.owner}/${result.ref.repo}`,
+        repository,
         commitSha: result.pull.headSha,
         instruction: result.ref.url,
         findings: {
-          create: analysis.findings.map(finding => ({
+          create: findings.map(finding => ({
             severity: finding.severity,
             title: finding.title,
             evidence: finding.evidence,
@@ -109,7 +124,7 @@ export async function POST(request: Request) {
         findings: created.findings,
         pull: result.pull,
         files: result.files,
-        analysis,
+        analysis: { ...analysis, aiConfigured: ai.configured, aiModel: ai.model, aiSummary: ai.review?.summary },
         generatedPatches,
       },
       { status: 201 }

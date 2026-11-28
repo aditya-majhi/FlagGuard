@@ -93,3 +93,16 @@ model ExecutionLog {
 
   @@index([proposalId, createdAt])
 }
+
+model RepositoryMapping {
+  id              String   @id @default(cuid())
+  repository      String   @unique
+  flagsmithProjectId String
+  flagsmithProjectName String
+  environmentKey  String
+  environmentName String
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([flagsmithProjectId])
+}

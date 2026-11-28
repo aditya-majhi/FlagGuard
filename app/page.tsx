@@ -84,15 +84,15 @@ export default function Home() {
 }
 
 function Dashboard({ active }: { active: string }) {
+  const [overview, setOverview] = useState<any>(null);
+  useEffect(() => { fetch("/api/overview").then(response => response.json()).then(setOverview).catch(() => setOverview({})); }, []);
   return (
     <>
       <div className="topbar">
         <div>
           <div className="eyebrow">Release safety / {active}</div>
           <h1>Good morning, Alex.</h1>
-          <p className="lede">
-            Your release surface is quiet. One proposal is waiting for review.
-          </p>
+          <p className="lede">{overview ? `${overview.pendingApprovals ?? 0} proposal${overview.pendingApprovals === 1 ? "" : "s"} waiting for review.` : "Loading release safety data..."}</p>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
           <button className="button primary">
@@ -106,10 +106,11 @@ function Dashboard({ active }: { active: string }) {
         </div>
       </div>
       <div className="stats">
-        <Stat label="Active proposals" value="04" meta="2 need your review" />
+        <Stat label="PR analyses" value={String(overview?.analyses ?? 0)} meta="Persisted analysis runs" />
+        <Stat label="Risk findings" value={String(overview?.findings ?? 0)} meta="Evidence-backed findings" />
         <Stat label="Risk findings" value="07" meta="↓ 18% from last week" />
-        <Stat label="Flags created" value="12" meta="Across 3 environments" />
-        <Stat label="Approval rate" value="92%" meta="Healthy decision loop" />
+        <Stat label="Pending approvals" value={String(overview?.pendingApprovals ?? 0)} meta={`${overview?.approvedProposals ?? 0} approved`} />
+        <Stat label="Successful executions" value={String(overview?.successfulExecutions ?? 0)} meta={`${overview?.failedExecutions ?? 0} failed`} />
       </div>
       <div className="grid">
         <div className="card">
@@ -176,12 +177,19 @@ function Dashboard({ active }: { active: string }) {
   );
 }
 
+function TargetSelector({ projectName, setProjectName, environmentName, setEnvironmentName }: { projectName: string; setProjectName: (value: string) => void; environmentName: string; setEnvironmentName: (value: string) => void }) {
+  const [workspace, setWorkspace] = useState<any>(null); const [error, setError] = useState("");
+  useEffect(() => { fetch("/api/flagsmith/workspace").then(response => response.json()).then(data => { if (data.error) throw new Error(data.error); setWorkspace(data); }).catch(error => setError(error instanceof Error ? error.message : "Flagsmith workspace unavailable.")); }, []);
+  const project = workspace?.projects?.find((item: any) => item.name === projectName);
+  return <div className="field-row"><div><label>Flagsmith project</label><select value={projectName} onChange={event => { setProjectName(event.target.value); setEnvironmentName(""); }}><option value="">Select a project</option>{workspace?.projects?.map((item: any) => <option value={item.name} key={item.name}>{item.name}</option>)}</select></div><div><label>Environment</label><select value={environmentName} onChange={event => setEnvironmentName(event.target.value)} disabled={!project}><option value="">Select an environment</option>{project?.environments?.map((item: any) => <option value={item.name} key={item.name}>{item.name}</option>)}</select></div>{error && <p className="form-message">{error}</p>}</div>;
+}
+
 function DeveloperRequest() {
   const [instruction, setInstruction] = useState(
     "Create a disabled feature flag named holiday_banner in the development environment."
   );
-  const [projectId, setProjectId] = useState("");
-  const [environmentKey, setEnvironmentKey] = useState("");
+  const [projectName, setProjectName] = useState("");
+  const [environmentName, setEnvironmentName] = useState("");
   const [proposal, setProposal] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -194,8 +202,8 @@ function DeveloperRequest() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           instruction,
-          projectId: projectId || undefined,
-          environmentKey: environmentKey || undefined,
+          projectName: projectName || undefined,
+          environmentName: environmentName || undefined,
         }),
       });
       const data = await response.json();
@@ -292,26 +300,7 @@ function DeveloperRequest() {
             onChange={event => setInstruction(event.target.value)}
             placeholder="e.g. Create a disabled feature flag named holiday_banner..."
           />
-          <div className="field-row">
-            <div>
-              <label>Flagsmith project ID</label>
-              <input
-                value={projectId}
-                onChange={event => setProjectId(event.target.value)}
-                placeholder="Uses FLAGSMITH_PROJECT_ID"
-              />
-            </div>
-            <div>
-              <label>
-                Environment key <span className="muted-inline">optional</span>
-              </label>
-              <input
-                value={environmentKey}
-                onChange={event => setEnvironmentKey(event.target.value)}
-                placeholder="Uses FLAGSMITH_ENVIRONMENT_KEY"
-              />
-            </div>
-          </div>
+          <TargetSelector projectName={projectName} setProjectName={setProjectName} environmentName={environmentName} setEnvironmentName={setEnvironmentName} />
           <button
             className="button primary"
             disabled={busy || instruction.trim().length < 8}
@@ -432,8 +421,8 @@ function DeveloperRequest() {
 
 function PrAnalysis() {
   const [url, setUrl] = useState("");
-  const [projectId, setProjectId] = useState("");
-  const [environmentKey, setEnvironmentKey] = useState("");
+  const [projectName, setProjectName] = useState("");
+  const [environmentName, setEnvironmentName] = useState("");
   const [data, setData] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -446,8 +435,8 @@ function PrAnalysis() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           url,
-          projectId: projectId || undefined,
-          environmentKey: environmentKey || undefined,
+          projectName: projectName || undefined,
+          environmentName: environmentName || undefined,
         }),
       });
       const result = await response.json();
@@ -491,26 +480,7 @@ function PrAnalysis() {
             onChange={event => setUrl(event.target.value)}
             placeholder="https://github.com/owner/repo/pull/123"
           />
-          <div className="field-row">
-            <div>
-              <label>Flagsmith project ID</label>
-              <input
-                value={projectId}
-                onChange={event => setProjectId(event.target.value)}
-                placeholder="Uses FLAGSMITH_PROJECT_ID"
-              />
-            </div>
-            <div>
-              <label>
-                Environment key <span className="muted-inline">optional</span>
-              </label>
-              <input
-                value={environmentKey}
-                onChange={event => setEnvironmentKey(event.target.value)}
-                placeholder="Uses FLAGSMITH_ENVIRONMENT_KEY"
-              />
-            </div>
-          </div>
+          <TargetSelector projectName={projectName} setProjectName={setProjectName} environmentName={environmentName} setEnvironmentName={setEnvironmentName} />
           <button
             className="button primary"
             disabled={busy || !url.trim()}
