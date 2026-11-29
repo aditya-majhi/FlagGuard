@@ -24,8 +24,19 @@ const nav = [
   [Settings2, "Settings"],
 ] as const;
 
+async function readApiResponse(response: Response) {
+  const text = await response.text();
+  let data: any;
+  try { data = JSON.parse(text); } catch { throw new Error(`Server returned an unexpected response (${response.status}). Restart the dev server and try again.`); }
+  if (!response.ok) throw new Error(data?.error ?? `Request failed (${response.status}).`);
+  return data;
+}
+
 export default function Home() {
   const [active, setActive] = useState("Overview");
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
+  if (!hydrated) return <main className="shell"><section className="main hydration-shell"><div className="card loading-card"><div className="brand-mark">F</div><div><strong>FlagGuard AI</strong><p>Loading release safety workspace…</p></div></div></section></main>;
   return (
     <main className="shell">
       <aside className="sidebar">
@@ -70,22 +81,22 @@ export default function Home() {
         ) : active === "PR analysis" ? (
           <PrAnalysis />
         ) : active === "Flag proposals" ? (
-          <ProposalHistory />
+          <ProposalHistoryV2 />
         ) : active === "Execution history" ? (
           <ExecutionHistory />
         ) : active === "Settings" ? (
           <SettingsView />
         ) : (
-          <Dashboard active={active} />
+          <Dashboard active={active} onNavigate={setActive} />
         )}
       </section>
     </main>
   );
 }
 
-function Dashboard({ active }: { active: string }) {
+function Dashboard({ active, onNavigate }: { active: string; onNavigate: (view: string) => void }) {
   const [overview, setOverview] = useState<any>(null);
-  useEffect(() => { fetch("/api/overview").then(response => response.json()).then(setOverview).catch(() => setOverview({})); }, []);
+  useEffect(() => { fetch("/api/overview").then(readApiResponse).then(setOverview).catch(error => setOverview({ error: error instanceof Error ? error.message : "Could not load overview." })); }, []);
   return (
     <>
       <div className="topbar">
@@ -95,7 +106,7 @@ function Dashboard({ active }: { active: string }) {
           <p className="lede">{overview ? `${overview.pendingApprovals ?? 0} proposal${overview.pendingApprovals === 1 ? "" : "s"} waiting for review.` : "Loading release safety data..."}</p>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
-          <button className="button primary">
+          <button className="button primary" onClick={() => onNavigate("PR analysis")}>
             <Sparkles
               size={14}
               style={{ verticalAlign: "-2px", marginRight: 7 }}
@@ -114,7 +125,7 @@ function Dashboard({ active }: { active: string }) {
       </div>
       <div className="grid">
         <div className="card">
-          <CardTitle title="Agent activity" action="View all" />
+          <CardTitle title="Agent activity" action="View all" onAction={() => onNavigate("Execution history")} />
           <div className="activity">
             <ActivityRow
               title="Proposal ready for approval"
@@ -140,7 +151,7 @@ function Dashboard({ active }: { active: string }) {
           </div>
         </div>
         <div className="card">
-          <CardTitle title="Review queue" action="4 proposals" />
+          <CardTitle title="Review queue" action={`${overview?.pendingApprovals ?? 0} pending`} onAction={() => onNavigate("Flag proposals")} />
           <Risk
             badge="HIGH"
             tone="high"
@@ -162,12 +173,12 @@ function Dashboard({ active }: { active: string }) {
         </div>
       </div>
       <div className="quick">
-        <QuickCard
+        <QuickCard onClick={() => onNavigate("PR analysis")}
           icon={<GitPullRequest size={18} />}
           title="Analyze a pull request"
           detail="Find risky behavior changes and propose a safe flag guard."
         />
-        <QuickCard
+        <QuickCard onClick={() => onNavigate("Developer request")}
           icon={<Bot size={18} />}
           title="Describe a release change"
           detail="Tell the agent what you want shipped. It will inspect before it proposes."
@@ -179,7 +190,7 @@ function Dashboard({ active }: { active: string }) {
 
 function TargetSelector({ projectName, setProjectName, environmentName, setEnvironmentName }: { projectName: string; setProjectName: (value: string) => void; environmentName: string; setEnvironmentName: (value: string) => void }) {
   const [workspace, setWorkspace] = useState<any>(null); const [error, setError] = useState("");
-  useEffect(() => { fetch("/api/flagsmith/workspace").then(response => response.json()).then(data => { if (data.error) throw new Error(data.error); setWorkspace(data); }).catch(error => setError(error instanceof Error ? error.message : "Flagsmith workspace unavailable.")); }, []);
+  useEffect(() => { fetch("/api/flagsmith/workspace").then(readApiResponse).then(setWorkspace).catch(error => setError(error instanceof Error ? error.message : "Flagsmith workspace unavailable.")); }, []);
   const project = workspace?.projects?.find((item: any) => item.name === projectName);
   return <div className="field-row"><div><label>Flagsmith project</label><select value={projectName} onChange={event => { setProjectName(event.target.value); setEnvironmentName(""); }}><option value="">Select a project</option>{workspace?.projects?.map((item: any) => <option value={item.name} key={item.name}>{item.name}</option>)}</select></div><div><label>Environment</label><select value={environmentName} onChange={event => setEnvironmentName(event.target.value)} disabled={!project}><option value="">Select an environment</option>{project?.environments?.map((item: any) => <option value={item.name} key={item.name}>{item.name}</option>)}</select></div>{error && <p className="form-message">{error}</p>}</div>;
 }
@@ -455,6 +466,16 @@ function PrAnalysis() {
       setBusy(false);
     }
   }
+  async function decide(decision: "approve" | "reject") {
+    if (!data?.proposal?.id) return;
+    setBusy(true); setMessage("");
+    try { const response = await fetch(`/api/proposals/${data.proposal.id}/decision`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision }) }); const result = await response.json(); if (!response.ok) throw new Error(result.error); setData({ ...data, proposal: result.proposal }); setMessage(decision === "approve" ? "PR flag proposal approved. It is ready for execution." : "PR flag proposal rejected and recorded."); } catch (error) { setMessage(error instanceof Error ? error.message : "Could not record approval."); } finally { setBusy(false); }
+  }
+  async function execute() {
+    if (!data?.proposal?.id) return;
+    setBusy(true); setMessage("");
+    try { const response = await fetch(`/api/proposals/${data.proposal.id}/execute`, { method: "POST" }); const result = await response.json(); if (!response.ok) throw new Error(result.error); setData({ ...data, proposal: result.proposal, execution: result.execution }); setMessage("Approved flag created and verified in Flagsmith."); } catch (error) { setMessage(error instanceof Error ? error.message : "Execution failed."); } finally { setBusy(false); }
+  }
   return (
     <>
       <div className="topbar">
@@ -586,13 +607,24 @@ function PrAnalysis() {
                 </span>{" "}
                 starts disabled.
               </span>
-              <span className="status-pill">PENDING APPROVAL</span>
+              {data.proposal.status === "PENDING_APPROVAL" && <><button className="button" disabled={busy} onClick={() => decide("reject")}>Reject</button><button className="button primary" disabled={busy} onClick={() => decide("approve")}>Approve operation</button></>}
+              {data.proposal.status === "APPROVED" && <button className="button primary" disabled={busy} onClick={execute}>Execute in Flagsmith</button>}
+              {data.proposal.status === "EXECUTED" && <span className="success-line"><CheckCircle2 size={15}/> Flagsmith change verified</span>}
+              {data.proposal.status !== "PENDING_APPROVAL" && data.proposal.status !== "APPROVED" && data.proposal.status !== "EXECUTED" && <span className={`status-pill ${String(data.proposal.status).toLowerCase()}`}>{String(data.proposal.status).replaceAll("_", " ")}</span>}
             </div>
           )}
         </div>
       )}
     </>
   );
+}
+
+function ProposalHistoryV2() {
+  const [rows, setRows] = useState<any[]>([]); const [state, setState] = useState("Loading proposals..."); const [busy, setBusy] = useState<string | null>(null); const [message, setMessage] = useState("");
+  const load = () => { setState("Loading proposals..."); fetch("/api/proposals").then(readApiResponse).then(data => { setRows(Array.isArray(data) ? data : []); setState(""); }).catch(error => setState(error instanceof Error ? error.message : "Could not load proposals.")); };
+  useEffect(() => { load(); }, []);
+  async function act(id: string, action: "approve" | "reject" | "execute") { setBusy(id); setMessage(""); const endpoint = action === "execute" ? `/api/proposals/${id}/execute` : `/api/proposals/${id}/decision`; const body = action === "execute" ? undefined : JSON.stringify({ decision: action }); try { const response = await fetch(endpoint, { method: "POST", headers: body ? { "Content-Type": "application/json" } : undefined, body }); await readApiResponse(response); setMessage(action === "approve" ? "Proposal approved." : action === "reject" ? "Proposal rejected." : "Execution completed and verified."); load(); } catch (error) { setMessage(error instanceof Error ? error.message : "Proposal action failed."); } finally { setBusy(null); } }
+  return <><PageHeading eyebrow="Release safety / Flag proposals" title="Review queue" lede="PR-generated and developer-generated proposals share the same approval and execution pipeline."/>{message && <p className="form-message">{message}</p>}<div className="card table-card"><div className="table-head"><span>Feature</span><span>Source</span><span>Status</span><span>Actions</span></div>{state && <div className="empty-state">{state}</div>}{!state && rows.length === 0 && <div className="empty-state">No persisted proposals yet.</div>}{rows.map(row => <div className="table-row proposal-row" key={row.id}><div><strong className="mono">{row.flagName}</strong><small>{row.description}</small></div><span>{row.analysisRun?.mode ?? "—"}</span><span className={`status-pill ${String(row.status).toLowerCase()}`}>{String(row.status).replaceAll("_", " ")}</span><div className="row-actions">{row.status === "PENDING_APPROVAL" && <><button className="button" disabled={busy === row.id} onClick={() => act(row.id, "reject")}>Reject</button><button className="button primary" disabled={busy === row.id} onClick={() => act(row.id, "approve")}>Approve</button></>}{row.status === "APPROVED" && <button className="button primary" disabled={busy === row.id} onClick={() => act(row.id, "execute")}>Execute</button>}{row.status === "EXECUTED" && <span className="success-line"><CheckCircle2 size={14}/>Verified</span>}</div></div>)}</div></>;
 }
 
 function ProposalHistory() {
@@ -608,8 +640,49 @@ function ExecutionHistory() {
 }
 
 function SettingsView() {
-  const [health, setHealth] = useState<any>(null); useEffect(() => { fetch("/api/health").then(response => response.json()).then(setHealth).catch(() => setHealth({})); }, []);
-  return <><PageHeading eyebrow="Release safety / Settings" title="Connections" lede="Secrets stay on the server. These checks only report whether configuration is present."/><div className="settings-grid"><ConnectionCard name="Flagsmith Management API" detail="Used only after an approved operation." configured={health?.flagsmithConfigured}/><ConnectionCard name="GitHub" detail="Used for public PR reads and optional authenticated access." configured={Boolean(typeof window !== "undefined" && false) || undefined}/><ConnectionCard name="SQLite / Prisma" detail="Persistent proposal and audit storage." configured={health?.databaseConfigured}/></div><div className="card settings-note"><ShieldAlert size={16}/><span>Never paste management tokens into the browser. Configure them in `.env.local` and restart the server.</span></div></>;
+  const [integrations, setIntegrations] = useState<any[]>([]);
+  const [githubToken, setGithubToken] = useState("");
+  const [flagsmithUrl, setFlagsmithUrl] = useState("http://localhost:8000");
+  const [flagsmithKey, setFlagsmithKey] = useState("");
+  const [busy, setBusy] = useState("");
+  const [message, setMessage] = useState("");
+  const [discovery, setDiscovery] = useState<any>(null);
+  const load = () => fetch("/api/integrations").then(readApiResponse).then(async data => { setIntegrations(data.integrations ?? []); if ((data.integrations ?? []).some((item: any) => item.provider === "flagsmith")) { try { setDiscovery(await readApiResponse(await fetch("/api/flagsmith/workspace"))); } catch { setDiscovery(null); } } else setDiscovery(null); }).catch(error => setMessage(error instanceof Error ? error.message : "Could not load integrations."));
+  useEffect(() => { load(); }, []);
+  const connected = (provider: string) => integrations.find(item => item.provider === provider);
+  async function save(provider: "github" | "flagsmith") {
+    setBusy(provider); setMessage("");
+    try {
+      const body = provider === "github" ? { provider, secret: githubToken } : { provider, secret: flagsmithKey, baseUrl: flagsmithUrl };
+      const result = await readApiResponse(await fetch("/api/integrations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }));
+      setGithubToken(""); setFlagsmithKey(""); setMessage(provider === "flagsmith" ? `Flagsmith connected. Discovered ${result.discovered?.projects?.length ?? 0} project(s) and ${result.discovered?.environments ?? 0} environment(s).` : `GitHub connected as ${result.account?.login ?? "validated user"}.`); await load();
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Could not connect integration."); } finally { setBusy(""); }
+  }
+  async function disconnect(provider: "github" | "flagsmith") {
+    setBusy(provider); setMessage("");
+    try { await readApiResponse(await fetch(`/api/integrations/${provider}`, { method: "DELETE" })); setMessage(`${provider === "github" ? "GitHub" : "Flagsmith"} disconnected.`); await load(); }
+    catch (error) { setMessage(error instanceof Error ? error.message : "Could not disconnect integration."); } finally { setBusy(""); }
+  }
+  return <><PageHeading eyebrow="Release safety / Settings → Integrations" title="Connected services" lede="Credentials are encrypted on the server and never displayed after saving."/>
+    {message && <p className="form-message">{message}</p>}
+    <div className="integration-grid">
+      <IntegrationCard title="GitHub" description="Used to read pull requests for analysis." status={connected("github")} busy={busy === "github"} onDisconnect={() => disconnect("github")}>
+        <label>Fine-grained personal access token</label><input type="password" value={githubToken} onChange={event => setGithubToken(event.target.value)} placeholder={connected("github") ? "Enter a replacement token" : "github_pat_..."} autoComplete="new-password"/>
+        <div className="integration-actions"><button className="button primary" disabled={busy === "github" || !githubToken} onClick={() => save("github")}>{connected("github") ? "Replace and validate" : "Save and validate"}</button><a href="https://github.com/settings/personal-access-tokens/new?type=beta" target="_blank" rel="noreferrer">Create a GitHub token ↗</a></div>
+      </IntegrationCard>
+      <IntegrationCard title="Flagsmith" description="Discovers projects and environments and executes approved flag operations." status={connected("flagsmith")} busy={busy === "flagsmith"} onDisconnect={() => disconnect("flagsmith")}>
+        <label>Flagsmith API base URL</label><input value={flagsmithUrl} onChange={event => setFlagsmithUrl(event.target.value)} placeholder="http://localhost:8000"/>
+        <label>Organization Management API key</label><input type="password" value={flagsmithKey} onChange={event => setFlagsmithKey(event.target.value)} placeholder={connected("flagsmith") ? "Enter a replacement key" : "Enter management key"} autoComplete="new-password"/>
+        <div className="integration-actions"><button className="button primary" disabled={busy === "flagsmith" || !flagsmithKey || !flagsmithUrl} onClick={() => save("flagsmith")}>{connected("flagsmith") ? "Replace and validate" : "Save and discover"}</button></div>
+      </IntegrationCard>
+    </div>
+    {discovery && <div className="card discovery-card"><h2>Accessible Flagsmith workspace</h2>{discovery.organisations?.map((organisation: any) => <div key={organisation.name}><strong>{organisation.name}</strong><div className="discovery-projects">{discovery.projects?.map((project: any) => <span key={project.name}>{project.name} <small>{project.environments?.length ?? 0} environment(s)</small></span>)}</div></div>)}</div>}
+    <div className="card settings-note"><ShieldAlert size={16}/><span>Only connection status and the Flagsmith base URL are shown. Existing secrets cannot be retrieved; replace them by entering a new value.</span></div>
+  </>;
+}
+
+function IntegrationCard({ title, description, status, busy, onDisconnect, children }: { title: string; description: string; status?: any; busy: boolean; onDisconnect: () => void; children: React.ReactNode }) {
+  return <div className="card integration-card"><div className="integration-head"><div><h2>{title}</h2><p>{description}</p></div><span className={`connection-state ${status ? "ready" : "pending"}`}>{status ? "CONNECTED" : "NOT CONNECTED"}</span></div><div className="integration-form">{children}</div>{status && <div className="integration-footer"><span className="mono">Validated {new Date(status.updatedAt).toLocaleString()}</span><button className="button danger" disabled={busy} onClick={onDisconnect}>Disconnect</button></div>}</div>;
 }
 
 function PageHeading({ eyebrow, title, lede }: { eyebrow: string; title: string; lede: string }) { return <div className="topbar"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1><p className="lede">{lede}</p></div><div className="avatar">AC</div></div>; }
@@ -635,13 +708,13 @@ function Stat({
     </div>
   );
 }
-function CardTitle({ title, action }: { title: string; action: string }) {
+function CardTitle({ title, action, onAction }: { title: string; action: string; onAction?: () => void }) {
   return (
     <div className="card-title">
       <h2>{title}</h2>
-      <span>
+      <button className="card-link" onClick={onAction} disabled={!onAction}>
         {action} <ArrowUpRight size={12} style={{ verticalAlign: "-2px" }} />
-      </span>
+      </button>
     </div>
   );
 }
@@ -692,16 +765,18 @@ function QuickCard({
   icon,
   title,
   detail,
+  onClick,
 }: {
   icon: React.ReactNode;
   title: string;
   detail: string;
+  onClick: () => void;
 }) {
   return (
-    <div className="quick-card">
+    <button className="quick-card" onClick={onClick}>
       {icon}
       <strong>{title}</strong>
       <span>{detail}</span>
-    </div>
+    </button>
   );
 }

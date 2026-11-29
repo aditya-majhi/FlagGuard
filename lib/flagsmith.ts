@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { readCredential } from "@/lib/credentials";
 
 const configSchema = z.object({
   apiUrl: z.string().url(),
@@ -16,19 +17,27 @@ const featureSchema = z.object({
   description: z.string().nullable().optional(),
   default_enabled: z.boolean().optional(),
 });
+const featureCollectionSchema = z.union([z.array(featureSchema), z.object({ results: z.array(featureSchema) })]).transform(value => Array.isArray(value) ? value : value.results);
 
 /** Server-only adapter. Management API credentials never enter client code. */
-export function flagsmithConfig() {
-  return configSchema.parse({
-    apiUrl: process.env.FLAGSMITH_API_URL,
-    managementKey: process.env.FLAGSMITH_MANAGEMENT_API_KEY,
+export async function flagsmithConfig() {
+  const saved = await readCredential("flagsmith");
+  const configuredUrl = saved?.baseUrl ?? process.env.FLAGSMITH_API_URL ?? "http://localhost:8000/api/v1";
+  const normalizedUrl = configuredUrl.replace(/\/+$/, "").endsWith("/api/v1")
+    ? configuredUrl.replace(/\/+$/, "")
+    : `${configuredUrl.replace(/\/+$/, "")}/api/v1`;
+  const parsed = configSchema.safeParse({
+    apiUrl: normalizedUrl,
+    managementKey: saved?.secret ?? process.env.FLAGSMITH_MANAGEMENT_API_KEY,
   });
+  if (!parsed.success) throw new Error("Flagsmith Management API key is missing. Set FLAGSMITH_MANAGEMENT_API_KEY in the environment used by the running Next.js server.");
+  return parsed.data;
 }
 
 export async function listFlagsmithFeatures(
   projectId: string
 ): Promise<FlagsmithFeature[]> {
-  const config = flagsmithConfig();
+  const config = await flagsmithConfig();
   const response = await fetch(
     `${config.apiUrl}/projects/${encodeURIComponent(projectId)}/features/`,
     {
@@ -36,9 +45,10 @@ export async function listFlagsmithFeatures(
       cache: "no-store",
     }
   );
-  if (!response.ok)
-    throw new Error(`Flagsmith feature listing failed (${response.status})`);
-  return z.array(featureSchema).parse(await response.json());
+  if (!response.ok) throw new Error(`Flagsmith feature listing failed (${response.status}): ${(await response.text()).slice(0, 300)}`);
+  const contentType = response.headers.get("content-type") ?? "";
+  if (!contentType.includes("application/json")) throw new Error("Flagsmith returned HTML instead of JSON while listing features. Check FLAGSMITH_API_URL.");
+  return featureCollectionSchema.parse(await response.json());
 }
 
 export async function createDisabledFeature(operation: {
@@ -47,8 +57,8 @@ export async function createDisabledFeature(operation: {
   description: string;
   initialValue: null;
   defaultEnabled: false;
-}) {
-  const config = flagsmithConfig();
+  }) {
+  const config = await flagsmithConfig();
   const existing = await listFlagsmithFeatures(operation.projectId);
   const conflict = existing.find(
     feature => feature.name.toLowerCase() === operation.name.toLowerCase()

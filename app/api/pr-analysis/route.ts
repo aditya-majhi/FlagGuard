@@ -7,6 +7,7 @@ import { z } from "zod";
 import { generateSafeTypeScriptPatches } from "@/lib/patches";
 import { resolveFlagsmithTarget } from "@/lib/flagsmith-workspace";
 import { reviewPullRequestWithAI } from "@/lib/ai-review";
+import { readCredential } from "@/lib/credentials";
 
 const inputSchema = z.object({
   url: pullRequestUrlSchema,
@@ -24,7 +25,8 @@ export async function POST(request: Request) {
       { status: 400 }
     );
   try {
-    const result = await getPullRequestForAnalysis(parsed.data.url);
+    const githubCredential = await readCredential("github");
+    const result = await getPullRequestForAnalysis(parsed.data.url, githubCredential?.secret);
     const analysis = analyzePullRequest(result.files);
     const ai = await reviewPullRequestWithAI({ title: result.pull.title, body: result.pull.body, files: result.files, deterministicSummary: JSON.stringify(analysis) });
     const aiFindings = ai.review?.findings.map(finding => ({ severity: finding.severity, title: `${finding.category}: ${finding.title}`, evidence: `${finding.explanation} Evidence: ${finding.evidence} Uncertainty: ${finding.uncertainty} Mitigation: ${finding.mitigation}`, filePath: finding.filePath, lineStart: finding.lineStart ?? undefined, lineEnd: finding.lineEnd ?? undefined })) ?? [];

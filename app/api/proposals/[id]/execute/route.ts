@@ -4,6 +4,7 @@ import { createDisabledFeature } from "@/lib/flagsmith";
 import { flagOperationSchema } from "@/lib/proposals";
 import { createHash } from "node:crypto";
 import { getPullRequestHeadSha } from "@/lib/github";
+import { readCredential } from "@/lib/credentials";
 
 export async function POST(
   _request: Request,
@@ -38,7 +39,8 @@ export async function POST(
   if (expectedHash !== proposal.hash)
     return NextResponse.json({ error: "Proposal integrity check failed. Re-analyze before execution." }, { status: 409 });
   if (proposal.analysisRun.mode === "PR" && proposal.analysisRun.instruction && proposal.analysisRun.commitSha) {
-    const currentSha = await getPullRequestHeadSha(proposal.analysisRun.instruction);
+    const githubCredential = await readCredential("github");
+    const currentSha = await getPullRequestHeadSha(proposal.analysisRun.instruction, githubCredential?.secret);
     if (currentSha !== proposal.analysisRun.commitSha) {
       await db.changeProposal.update({ where: { id }, data: { status: "STALE" } });
       return NextResponse.json({ error: "The pull request changed after analysis. Re-analyze before execution.", expectedSha: proposal.analysisRun.commitSha, currentSha }, { status: 409 });

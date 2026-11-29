@@ -1,5 +1,6 @@
 import { Octokit } from "@octokit/rest";
 import { z } from "zod";
+import { readCredential } from "@/lib/credentials";
 
 export const pullRequestUrlSchema = z
   .string()
@@ -35,17 +36,17 @@ export function parsePullRequestUrl(value: string): PullRequestRef {
   return { owner, repo, number: Number(number), url: url.toString() };
 }
 
-function githubClient() {
+function githubClient(token?: string) {
   return new Octokit({
-    auth: process.env.GITHUB_TOKEN || undefined,
+    auth: token || process.env.GITHUB_TOKEN || undefined,
     request: { timeout: 10_000 },
     userAgent: "flagguard-ai/0.1",
   });
 }
 
-export async function getPullRequestForAnalysis(value: string) {
+export async function getPullRequestForAnalysis(value: string, token?: string) {
   const ref = parsePullRequestUrl(value);
-  const octokit = githubClient();
+  const octokit = githubClient(token);
   const [{ data: pull }, files] = await Promise.all([
     octokit.rest.pulls.get({
       owner: ref.owner,
@@ -106,8 +107,8 @@ export async function getPullRequestForAnalysis(value: string) {
   };
 }
 
-export async function getPullRequestHeadSha(value: string) {
+export async function getPullRequestHeadSha(value: string, token?: string) {
   const ref = parsePullRequestUrl(value);
-  const { data } = await githubClient().rest.pulls.get({ owner: ref.owner, repo: ref.repo, pull_number: ref.number });
+  const { data } = await githubClient(token).rest.pulls.get({ owner: ref.owner, repo: ref.repo, pull_number: ref.number });
   return data.head.sha;
 }
